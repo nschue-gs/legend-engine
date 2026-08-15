@@ -34,17 +34,21 @@ public final class PlanFixtures
     }
 
     /**
-     * H2 accepts a recursive CTE in an INSERT, which seeds N rows in one statement. Generating N
-     * literal INSERTs instead would make plan JSON size grow with the row count and pollute the
-     * very measurements the row count exists to isolate.
+     * Builds a plan against a {@code static} datasource pointing at {@link H2Fixture}, whose data is
+     * seeded once.
+     *
+     * <p>An {@code h2Local} datasource cannot be used here:
+     * {@code LocalH2DataSourceSpecification.getConnection} re-runs every {@code testDataSetupSqls}
+     * entry on each connection acquisition, so the drop/create/insert would be paid on every
+     * execution and the benchmark would measure H2 rather than Legend.
      */
-    private static String seedSql(int rowCount)
+    public static String relationalTdsPlanJson(int rowCount)
     {
-        return "insert into MAIN_SCHEMA.PERSON_TABLE(AGE, FIRST_NAME, LAST_NAME) "
-                + "select X, concat('first_', X), concat('last_', X) from system_range(1, " + rowCount + ");";
+        int port = H2Fixture.start(rowCount);
+        return relationalTdsPlanJson(port, H2Fixture.databaseName());
     }
 
-    public static String relationalTdsPlanJson(int rowCount)
+    private static String relationalTdsPlanJson(int port, String databaseName)
     {
         return "{\n"
                 + "  \"_type\": \"simple\",\n"
@@ -71,13 +75,10 @@ public final class PlanFixtures
                 + "          \"_type\": \"RelationalDatabaseConnection\",\n"
                 + "          \"authenticationStrategy\": {\"_type\": \"test\"},\n"
                 + "          \"datasourceSpecification\": {\n"
-                + "            \"_type\": \"h2Local\",\n"
-                + "            \"testDataSetupSqls\": [\n"
-                + "              \"drop schema if exists MAIN_SCHEMA cascade;\",\n"
-                + "              \"create schema MAIN_SCHEMA;\",\n"
-                + "              \"create table MAIN_SCHEMA.PERSON_TABLE(AGE INT, FIRST_NAME VARCHAR(100), LAST_NAME VARCHAR(100));\",\n"
-                + "              \"" + seedSql(rowCount) + "\"\n"
-                + "            ]\n"
+                + "            \"_type\": \"static\",\n"
+                + "            \"host\": \"localhost\",\n"
+                + "            \"port\": " + port + ",\n"
+                + "            \"databaseName\": \"" + databaseName + "\"\n"
                 + "          },\n"
                 + "          \"element\": \"store::MyDatabase\",\n"
                 + "          \"postProcessorWithParameter\": [],\n"
