@@ -80,6 +80,19 @@
             <artifactId>legend-engine-identity-core</artifactId>
             <version>${revision}</version>
         </dependency>
+        <dependency>
+            <!-- EngineJavaCompiler, for the F1 plan-compilation benchmark. -->
+            <groupId>org.finos.legend.engine</groupId>
+            <artifactId>legend-engine-shared-javaCompiler</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <dependency>
+            <!-- Supplies org.h2.tools.Server for the seeded fixture database. Legend pins H2 here rather
+                 than taking com.h2database:h2 directly, so match it to avoid two H2 versions on the path. -->
+            <groupId>org.finos.legend.engine</groupId>
+            <artifactId>legend-engine-xt-relationalStore-h2-execution-2.1.214</artifactId>
+            <version>${revision}</version>
+        </dependency>
 
         <dependency>
             <groupId>org.eclipse.collections</groupId>
