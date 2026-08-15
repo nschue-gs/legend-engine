@@ -306,7 +306,7 @@ public class RelationalResult extends StreamingResult implements IRelationalResu
                 for (int i = 1; i <= this.columnCount; i++)
                 {
                     final String colName = this.resultSetMetaData.getColumnLabel(i);
-                    PropertyInfo profiles = ListIterate.select(classMappingInfo.properties, p -> isDatabaseIdentifiersCaseSensitive ? p.property.equals(colName) : p.property.equalsIgnoreCase(colName)).getFirst();
+                    PropertyInfo profiles = ListIterate.detect(classMappingInfo.properties, p -> isDatabaseIdentifiersCaseSensitive ? p.property.equals(colName) : p.property.equalsIgnoreCase(colName));
                     transformerInputs.add(new TransformerInput<>(
                             profiles != null ? profiles.property : colName,
                             resolveType(profiles, colName),

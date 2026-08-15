@@ -710,7 +710,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
             try (Scope ignored1 = GlobalTracer.get().buildSpan("Graph Query Relational: Execute Relational Root").startActive(true))
             {
                 String databaseTimeZone = rootResult.getDatabaseTimeZone();
-                String databaseConnectionString = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(rootResult.getSQLExecutionNode().connection);
+                String databaseConnectionString = OBJECT_MAPPER.writeValueAsString(rootResult.getSQLExecutionNode().connection);
 
                 /* Get Java executor */
                 Class<?> executeClass = this.getExecuteClass(node);
@@ -930,7 +930,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
                         List<Method> primaryKeyGetters = executor.primaryKeyGetters();
                         final int primaryKeyCount = primaryKeyGetters.size();
                         DoubleStrategyHashMap<Object, Object, SQLExecutionResult> currentMap = new DoubleStrategyHashMap<>(RelationalGraphFetchUtils.objectSQLResultDoubleHashStrategyWithEmptySecondStrategy(primaryKeyGetters));
-                        String databaseConnectionString = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(childResult.getSQLExecutionNode().connection);
+                        String databaseConnectionString = OBJECT_MAPPER.writeValueAsString(childResult.getSQLExecutionNode().connection);
                         while (childResultSet.next())
                         {
                             graphExecutionState.incrementRowCount();
@@ -1239,7 +1239,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
 
             final ResultSet resultSet = relationalResult.getResultSet();
             final String databaseTimeZone = relationalResult.getRelationalDatabaseTimeZone();
-            final String databaseConnectionString = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(databaseConnection);
+            final String databaseConnectionString = OBJECT_MAPPER.writeValueAsString(databaseConnection);
 
             Iterator<Object> objectIterator = new Iterator<Object>()
             {
@@ -1503,7 +1503,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
             JavaPlatformImplementation javaPlatformImpl = (JavaPlatformImplementation) relationalExecutionNode.implementation;
             String executionClassName = JavaHelper.getExecutionClassFullName(javaPlatformImpl);
             String executionMethodName = JavaHelper.getExecutionMethodName(javaPlatformImpl);
-            String databaseConnectionString = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(relationalExecutionNode.connection);
+            String databaseConnectionString = OBJECT_MAPPER.writeValueAsString(relationalExecutionNode.connection);
             List<Pair<List<Class<?>>, List<Object>>> parameterTypesAndParametersAlternatives = Arrays.asList(
                     Tuples.pair(Arrays.asList(RelationalResult.class, DatabaseConnection.class), Arrays.asList(result, relationalExecutionNode.connection)),
                     Tuples.pair(Arrays.asList(RelationalResult.class, String.class), Arrays.asList(result, databaseConnectionString)),
@@ -1556,7 +1556,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
                     parentPrimaryKeyIndices.add(childResult.getResultSet().findColumn(pkCol));
                 }
                 RelationalGraphFetchUtils.switchSecondKeyHashingStrategy(parentMap, parentKeyGetters, parentPrimaryKeyIndices);
-                String databaseConnectionString = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(childResult.getSQLExecutionNode().connection);
+                String databaseConnectionString = OBJECT_MAPPER.writeValueAsString(childResult.getSQLExecutionNode().connection);
 
                 if (nonPrimitiveNode)
                 {
@@ -1683,7 +1683,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
             boolean cachingEnabledForNode = this.checkForCachingAndPopulateCachingHelpers(allInstanceSetImplementations, nodeSpecifics.supportsCaching(), node.graphFetchTree, sqlExecutionResult, nodeSpecifics::primaryKeyColumns, multiSetCache);
 
             /* Prepare for reading */
-            nodeSpecifics.prepare(rootResultSet, sqlExecutionResult.getDatabaseTimeZone(), ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(databaseConnection));
+            nodeSpecifics.prepare(rootResultSet, sqlExecutionResult.getDatabaseTimeZone(), OBJECT_MAPPER.writeValueAsString(databaseConnection));
 
             boolean isUnion = setIdCount > 1;
             AtomicLong batchIndex = new AtomicLong(0L);
@@ -1860,7 +1860,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
             );
 
             /* Prepare for reading */
-            nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(childSqlResult.getSQLExecutionNode().connection));
+            nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), OBJECT_MAPPER.writeValueAsString(childSqlResult.getSQLExecutionNode().connection));
 
             while (childResultSet.next())
             {
@@ -1962,7 +1962,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
             realizedRelationalResult = RealizedRelationalResult.emptyRealizedRelationalResult(node.columns);
 
             /* Prepare for reading */
-            nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(databaseConnection));
+            nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), OBJECT_MAPPER.writeValueAsString(databaseConnection));
 
             while (childResultSet.next())
             {
@@ -2306,7 +2306,7 @@ public class RelationalExecutionNodeExecutor implements ExecutionNodeVisitor<Res
                     );
 
                     /* Prepare for reading */
-                    nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports().writeValueAsString(databaseConnection));
+                    nodeSpecifics.prepare(childResultSet, childSqlResult.getDatabaseTimeZone(), OBJECT_MAPPER.writeValueAsString(databaseConnection));
 
                     while (childResultSet.next())
                     {
