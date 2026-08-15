@@ -35,4 +35,14 @@
         <module>legend-engine-emit-tests</module>
         <module>legend-engine-perf-benchmark</module>
     </modules>
+
+    <profiles>
+        <profile>
+            <!-- Benchmarks only. Kept out of the default reactor so CI build time and PR gating are unaffected. -->
+            <id>perf</id>
+            <modules>
+                <module>legend-engine-perf-harness</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>
