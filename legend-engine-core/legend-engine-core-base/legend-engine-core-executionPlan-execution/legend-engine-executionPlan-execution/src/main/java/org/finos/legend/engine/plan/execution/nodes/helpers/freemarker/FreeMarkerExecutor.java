@@ -29,10 +29,13 @@ import org.finos.legend.engine.plan.execution.result.ResultNormalizer;
 import org.finos.legend.engine.plan.execution.result.StreamingResult;
 import org.finos.legend.engine.plan.execution.result.freemarker.PlanDateParameterDateFormatFactory;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 
 public class FreeMarkerExecutor
@@ -42,6 +45,17 @@ public class FreeMarkerExecutor
     public static Pattern pattern = Pattern.compile("(\\$)[\\{](?:[^\\{\\}]+|[\\{][^\\{\\}]*[\\}])*[\\}]");
     private static ObjectWrapper objectWrapper = FreeMarkerExecutor.freemarkerConfig.getObjectWrapper();
     public static String overridePropertyForTemplateModel = "overrideTemplateModel";
+
+    /**
+     * Parsed templates, keyed by the exact source that was parsed, so a changed macro library or SQL
+     * string is simply a different key and nothing needs invalidating. Bounded because the key retains
+     * the source text; entries expire only by eviction.
+     */
+    private static final long MAX_CACHED_TEMPLATES =
+            Long.getLong("org.finos.legend.engine.plan.execution.maxCachedFreeMarkerTemplates", 1000L);
+
+    private static final Cache<String, Template> TEMPLATE_CACHE =
+            CacheBuilder.newBuilder().maximumSize(MAX_CACHED_TEMPLATES).build();
 
     static
     {
@@ -149,9 +163,7 @@ public class FreeMarkerExecutor
         StringWriter stringWriter = new StringWriter();
         try
         {
-            Template template = new Template("template", new StringReader(templateFunctions + input.replace("\\\"", "\"")), freemarkerConfig);
-            template.setCustomDateFormats(customDateFormats);
-            template.setDateFormat("@alloyDate");
+            Template template = templateFor(templateFunctions + input.replace("\\\"", "\""));
             template.process(variableMap, stringWriter);
             return stringWriter.toString();
         }
@@ -159,5 +171,23 @@ public class FreeMarkerExecutor
         {
             throw new RuntimeException("Issue processing freemarker function.  Template with error: " + stringWriter.toString(), e);
         }
+    }
+
+    /**
+     * Both halves of the source are fixed for the life of a plan — the macro library is a
+     * {@code SingleExecutionPlan} field and the SQL is a {@code SQLExecutionNode} field — so parsing
+     * them again on every node execution is pure repetition. A parsed {@link Template} is thread-safe
+     * for {@code process} once constructed, provided nothing mutates it afterwards, so one instance can
+     * be shared across request threads.
+     */
+    private static Template templateFor(String source) throws ExecutionException
+    {
+        return TEMPLATE_CACHE.get(source, () ->
+        {
+            Template template = new Template("template", new StringReader(source), freemarkerConfig);
+            template.setCustomDateFormats(customDateFormats);
+            template.setDateFormat("@alloyDate");
+            return template;
+        });
     }
 }
