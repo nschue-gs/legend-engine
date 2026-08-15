@@ -15,6 +15,7 @@
 package org.finos.legend.engine.plan.execution.stores;
 
 import org.finos.legend.engine.shared.core.api.request.RequestContext;
+import org.junit.Assert;
 import org.junit.Test;
 
 public class TestStoreExecutableManager
@@ -125,6 +126,47 @@ public class TestStoreExecutableManager
 
         StoreExecutableManager.INSTANCE.reset(); //clean up state of singleton
 
+    }
+
+    /**
+     * Every other test here uses a request id equal to the session id, which is what
+     * RequestContextHelper produces when the client sends no x-legend-request-id header. When the
+     * header is present the two differ, and that is the case these two cover.
+     */
+    @Test
+    public void testSessionIndexIsReleasedWhenRequestTokenDiffersFromSession()
+    {
+        StoreExecutableManager.INSTANCE.reset();
+        StoreExecutableManager.INSTANCE.registerManager();
+
+        RequestContext context = new RequestContext("session-1", "referral", "token-1");
+        TestExecutable executable = new TestExecutable();
+
+        StoreExecutableManager.INSTANCE.addExecutable(context, executable);
+        StoreExecutableManager.INSTANCE.removeExecutable(context, executable);
+
+        Assert.assertEquals(0, StoreExecutableManager.INSTANCE.getActiveSessionCount().intValue());
+        Assert.assertEquals("session index must not retain entries once the request is done",
+                0, StoreExecutableManager.INSTANCE.getTrackedSessionCount().intValue());
+
+        StoreExecutableManager.INSTANCE.reset();
+    }
+
+    @Test
+    public void testCancellationBySessionWhenRequestTokenDiffersFromSession()
+    {
+        StoreExecutableManager.INSTANCE.reset();
+        StoreExecutableManager.INSTANCE.registerManager();
+
+        RequestContext context = new RequestContext("session-2", "referral", "token-2");
+        StoreExecutableManager.INSTANCE.addExecutable(context, new TestExecutable());
+
+        Assert.assertEquals("session teardown must cancel requests tracked under their own token",
+                1, StoreExecutableManager.INSTANCE.cancelExecutablesOnSession("session-2"));
+        Assert.assertEquals(0, StoreExecutableManager.INSTANCE.getActiveSessionCount().intValue());
+        Assert.assertEquals(0, StoreExecutableManager.INSTANCE.getTrackedSessionCount().intValue());
+
+        StoreExecutableManager.INSTANCE.reset();
     }
 
     private class TestExecutable implements StoreExecutable
