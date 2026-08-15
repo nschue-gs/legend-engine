@@ -97,8 +97,6 @@ public enum StoreExecutableManager
                         return executableList;
                     }
                 }));
-                sessionIDToProvidedID.remove(id);
-
             }
             catch (Exception e)
             {
@@ -113,6 +111,19 @@ public enum StoreExecutableManager
         String requestID = RequestContext.getRequestToken(context);
         removeExecutable(requestID, executable);
 
+        // The index is keyed by session, so it can only be cleaned here where both ids are known.
+        // Doing it in removeExecutable(String, ...) meant deleting a request id from a session-keyed
+        // map, which never matched whenever a client sent x-legend-request-id and left one entry per
+        // session behind for the life of the process.
+        String sessionID = RequestContext.getSessionID(context);
+        if (this.isRegistered && sessionID != null && requestID != null && !requestExecutableMap.containsKey(requestID))
+        {
+            sessionIDToProvidedID.computeIfPresent(sessionID, (key, requestIDs) ->
+            {
+                requestIDs.remove(requestID);
+                return requestIDs.isEmpty() ? null : requestIDs;
+            });
+        }
     }
 
     public List<StoreExecutable> getExecutables(String id)
@@ -137,22 +148,31 @@ public enum StoreExecutableManager
     public int cancelExecutablesOnSession(String sessionID)
     {
         AtomicInteger numberOfCancelled = new AtomicInteger(0);
-        List<StoreExecutable> executables = requestExecutableMap.remove(sessionID);
-        if (executables != null)
+        // requestExecutableMap is keyed by request id, so a session id has to be resolved through the
+        // index first - the same resolution getExecutables already does. Removing by session id
+        // directly matched nothing whenever a client supplied its own request id, which made session
+        // teardown a silent no-op and left the queries running.
+        Set<String> requestIDs = new HashSet<>(sessionIDToProvidedID.getOrDefault(sessionID, Collections.singleton(sessionID)));
+        sessionIDToProvidedID.remove(sessionID);
+        requestIDs.forEach(requestID ->
         {
-            executables.forEach(executable ->
+            List<StoreExecutable> executables = requestExecutableMap.remove(requestID);
+            if (executables != null)
             {
-                try
+                executables.forEach(executable ->
                 {
-                    executable.cancel();
-                    numberOfCancelled.incrementAndGet();
-                }
-                catch (Exception e)
-                {
-                    LOGGER.error(new LogInfo(Identity.getAnonymousIdentity().getName(), LoggingEventType.EXECUTABLE_CANCELLATION_ERROR, "Unable to cancel executable for ID " + sessionID + ": " + e.getMessage()).toString());
-                }
-            });
-        }
+                    try
+                    {
+                        executable.cancel();
+                        numberOfCancelled.incrementAndGet();
+                    }
+                    catch (Exception e)
+                    {
+                        LOGGER.error(new LogInfo(Identity.getAnonymousIdentity().getName(), LoggingEventType.EXECUTABLE_CANCELLATION_ERROR, "Unable to cancel executable for ID " + sessionID + ": " + e.getMessage()).toString());
+                    }
+                });
+            }
+        });
         return numberOfCancelled.get();
     }
 
@@ -165,6 +185,16 @@ public enum StoreExecutableManager
     public Integer getActiveSessionCount()
     {
         return requestExecutableMap.keySet().size();
+    }
+
+    /**
+     * Sessions currently held in the session-to-request index. This grows by one entry per session and
+     * one string per request, so it is worth watching: unlike {@link #getActiveSessionCount()} it is
+     * not bounded by in-flight work.
+     */
+    public Integer getTrackedSessionCount()
+    {
+        return sessionIDToProvidedID.keySet().size();
     }
 
 }
