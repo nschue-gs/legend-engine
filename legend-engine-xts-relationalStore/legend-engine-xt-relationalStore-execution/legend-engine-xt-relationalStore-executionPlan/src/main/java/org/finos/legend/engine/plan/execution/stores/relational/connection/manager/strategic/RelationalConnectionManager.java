@@ -52,6 +52,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 public class RelationalConnectionManager implements ConnectionManager
@@ -59,6 +60,8 @@ public class RelationalConnectionManager implements ConnectionManager
     private static final String LOCAL_HOST = "127.0.0.1";
     private static final String TEST_DB = "testDB";
     private static final Logger LOGGER = LoggerFactory.getLogger(RelationalConnectionManager.class);
+
+    private static final AtomicReference<MutableList<StrategicConnectionExtension>> EXTENSIONS = new AtomicReference<>();
     private final int testDbPort;
     private MutableList<AuthenticationStrategyVisitor<AuthenticationStrategyKey>> authenticationStrategyKeyVisitors;
     private MutableList<AuthenticationStrategyVisitor<org.finos.legend.engine.plan.execution.stores.relational.connection.authentication.AuthenticationStrategy>> authenticationStrategyTrans;
@@ -234,9 +237,23 @@ public class RelationalConnectionManager implements ConnectionManager
     private boolean resolveLocalMode(RelationalDatabaseConnection relationalDatabaseConnection)
     {
         DatasourceSpecification datasourceSpecification = relationalDatabaseConnection.datasourceSpecification;
-        MutableList<StrategicConnectionExtension> extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
         return ListIterate
-                .detect(extensions, extension -> extension.isLocalMode(datasourceSpecification)) != null;
+                .detect(strategicConnectionExtensions(), extension -> extension.isLocalMode(datasourceSpecification)) != null;
+    }
+
+    /**
+     * Registered extensions, discovered once.
+     *
+     * <p>This was a {@code ServiceLoader.load} plus a full iteration on every call, and
+     * {@link #resolveLocalMode} runs on every connection acquisition — so a classpath scan and a fresh
+     * list of reflectively-instantiated providers were part of executing each SQL node. The set of
+     * registered extensions cannot change while the process runs.
+     */
+    private static MutableList<StrategicConnectionExtension> strategicConnectionExtensions()
+    {
+        return EXTENSIONS.updateAndGet(existing -> existing != null
+                ? existing
+                : Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty()));
     }
 
     public DataSourceSpecification getLocalModeDataSourceSpecification(RelationalDatabaseConnection relationalDatabaseConnection)
