@@ -15,6 +15,8 @@
 package org.finos.legend.engine.plan.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.ImmutableList;
 import org.eclipse.collections.api.list.MutableList;
@@ -58,6 +60,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
@@ -70,6 +73,15 @@ public class PlanExecutor
     private static final ObjectMapper objectMapper = ObjectMapperFactory.getNewStandardObjectMapperWithPureProtocolExtensionSupports();
     private static final boolean DEFAULT_IS_JAVA_COMPILATION_ALLOWED = true;
 
+    /**
+     * Bound on distinct plans whose compiled Java is retained. Each entry holds an
+     * {@link EngineJavaCompiler}, and therefore a {@link ClassLoader} and the metaspace for its classes,
+     * so this cannot be unbounded. Overridable for deployments serving an unusually wide set of plans.
+     */
+    private static final long MAX_CACHED_PLAN_COMPILERS =
+            Long.getLong("org.finos.legend.engine.plan.execution.maxCachedPlanCompilers", 64L);
+
+
     private final boolean isJavaCompilationAllowed;
     private final ImmutableList<StoreExecutor> extraExecutors;
     private final PlanExecutorInfo planExecutorInfo;
@@ -78,6 +90,24 @@ public class PlanExecutor
     private GraphFetchExecutionConfiguration graphFetchExecutionConfiguration;
     private BiFunction<Identity, ExecutionState, ExecutionNodeExecutor> executionNodeExecutorBuilder;
     private final boolean logSQLWithParamValues;
+
+    /**
+     * Compiled Java for a plan, keyed by plan identity.
+     *
+     * <p>Without this, every request rebuilds the whole compiler: a plan whose Java is source-only is
+     * javac-compiled from scratch, and even one that already carries bytecode gets a fresh
+     * {@code EngineJavaCompiler} and {@code MemoryClassLoader} with every class re-defined into it.
+     * {@code PlanExecutionContext} was the intended escape hatch but no production caller supplies one
+     * with a compiler attached.
+     *
+     * <p>{@code weakKeys} gives identity comparison, which is what plan reuse actually means, and lets a
+     * discarded plan take its classloader — and that classloader's metaspace — with it. A plan's embedded
+     * Java is immutable once generated, so entries never need invalidating; they expire only by eviction.
+     * Guava single-flights the loader, which also removes the race two concurrent first-requests would
+     * otherwise have on the plan's own {@code JavaClass} list.
+     */
+    private final Cache<SingleExecutionPlan, Optional<EngineJavaCompiler>> planCompilerCache =
+            CacheBuilder.newBuilder().weakKeys().maximumSize(MAX_CACHED_PLAN_COMPILERS).build();
 
 
     private PlanExecutor(boolean isJavaCompilationAllowed, ImmutableList<StoreExecutor> extraExecutors, GraphFetchExecutionConfiguration graphFetchExecutionConfiguration, boolean logSQLWithParamValues)
@@ -355,15 +385,24 @@ public class PlanExecutor
         }
         try
         {
-            EngineJavaCompiler engineJavaCompiler = JavaHelper.compilePlan(plan, identity);
-            if (engineJavaCompiler != null)
+            // Optional, not a sentinel instance: Guava cannot cache nulls, and "this plan has no
+            // embedded Java" is itself worth caching rather than re-deriving on every request.
+            Optional<EngineJavaCompiler> cached = this.planCompilerCache.get(plan,
+                    () -> Optional.ofNullable(JavaHelper.compilePlan(plan, identity)));
+            if (!cached.isPresent())
             {
-                state.setJavaCompiler(engineJavaCompiler);
+                return null;
             }
-            return engineJavaCompiler;
+            state.setJavaCompiler(cached.get());
+            return cached.get();
         }
-        catch (JavaCompileException e)
+        catch (ExecutionException e)
         {
+            Throwable cause = e.getCause();
+            if (cause instanceof JavaCompileException || cause instanceof RuntimeException)
+            {
+                throw new RuntimeException(cause);
+            }
             throw new RuntimeException(e);
         }
     }
