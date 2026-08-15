@@ -16,13 +16,16 @@ package org.finos.legend.engine.perf;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.TimeUnit;
+import org.eclipse.collections.api.factory.Maps;
 import org.finos.legend.engine.plan.execution.PlanExecutor;
 import org.finos.legend.engine.plan.execution.nodes.helpers.platform.JavaHelper;
+import org.finos.legend.engine.plan.execution.nodes.state.ExecutionState;
 import org.finos.legend.engine.protocol.pure.v1.model.executionPlan.SingleExecutionPlan;
 import org.finos.legend.engine.shared.core.identity.Identity;
 import org.finos.legend.engine.shared.javaCompiler.EngineJavaCompiler;
@@ -80,8 +83,25 @@ public class PlanCompileBenchmark
     @Param({"withSourceCode", "withByteCode"})
     public String fixture;
 
+    private static final Method POSSIBLY_COMPILE_PLAN;
+
+    static
+    {
+        try
+        {
+            POSSIBLY_COMPILE_PLAN = PlanExecutor.class.getDeclaredMethod(
+                    "possiblyCompilePlan", SingleExecutionPlan.class, ExecutionState.class, Identity.class);
+            POSSIBLY_COMPILE_PLAN.setAccessible(true);
+        }
+        catch (NoSuchMethodException e)
+        {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
     private String planJson;
     private SingleExecutionPlan warmPlan;
+    private PlanExecutor sharedExecutor;
 
     @Setup(Level.Trial)
     public void setUp()
@@ -106,6 +126,7 @@ public class PlanCompileBenchmark
         // long-lived AbstractServicePlanExecutor whose plan field is reused across requests.
         this.warmPlan = parse();
         compile(this.warmPlan);
+        this.sharedExecutor = PlanExecutor.newPlanExecutorWithAvailableStoreExecutors(true);
     }
 
     @Benchmark
@@ -124,6 +145,36 @@ public class PlanCompileBenchmark
     public void deserializeOnly(Blackhole blackhole)
     {
         blackhole.consume(parse());
+    }
+
+    /**
+     * The path a request actually takes, with a {@link PlanExecutor} reused across invocations exactly
+     * as a server reuses one. Measures whether {@code possiblyCompilePlan}'s cache fires; without it
+     * this costs the same as {@link #compileWarmPlan}.
+     *
+     * <p>Reflection is used because {@code possiblyCompilePlan} is private. Driving it through
+     * {@code execute} instead would need live cross-store databases and would bury the signal under
+     * query time, and the reflective call overhead is a constant shared with the uncached arm below.
+     */
+    @Benchmark
+    public void executorCompileCached(Blackhole blackhole) throws Exception
+    {
+        blackhole.consume(POSSIBLY_COMPILE_PLAN.invoke(
+                this.sharedExecutor, this.warmPlan, newState(this.sharedExecutor), Identity.getAnonymousIdentity()));
+    }
+
+    /** Control: a fresh executor per invocation, so the cache is always cold. */
+    @Benchmark
+    public void executorCompileUncached(Blackhole blackhole) throws Exception
+    {
+        PlanExecutor executor = PlanExecutor.newPlanExecutorWithAvailableStoreExecutors(true);
+        blackhole.consume(POSSIBLY_COMPILE_PLAN.invoke(
+                executor, this.warmPlan, newState(executor), Identity.getAnonymousIdentity()));
+    }
+
+    private ExecutionState newState(PlanExecutor executor)
+    {
+        return executor.buildDefaultExecutionState(this.warmPlan, Maps.mutable.empty());
     }
 
     private SingleExecutionPlan parse()
