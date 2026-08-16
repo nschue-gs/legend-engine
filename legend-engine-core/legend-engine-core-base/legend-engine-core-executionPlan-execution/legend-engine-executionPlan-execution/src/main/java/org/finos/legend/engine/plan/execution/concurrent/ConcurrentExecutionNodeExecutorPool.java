@@ -96,17 +96,34 @@ public final class ConcurrentExecutionNodeExecutorPool implements AutoCloseable
     {
         List<CompletableFuture<Pair<Result, ExecutionState>>> elements = FastList.newList();
         StreamProvider streamProvider = StreamProviderHolder.streamProviderThreadLocal.get();
-        nodes.forEach(node -> elements.add(CompletableFuture.supplyAsync(() ->
-                {
-                    try (Scope scope = GlobalTracer.get().buildSpan(String.format("Execution for child - %d", nodes.indexOf(node))).startActive(true))
+        // Each child starts from a copy of the parent's activities, so only the entries a child appends
+        // are new. Recording the parent's size here lets the merge below take that suffix directly.
+        int parentActivityCount = executionState.activities.size();
+        for (int i = 0; i < nodes.size(); i++)
+        {
+            // Captured rather than recovered with nodes.indexOf inside the task: that was a linear scan
+            // per child, so naming the spans cost O(n^2) before any work began.
+            final int childIndex = i;
+            final ExecutionNode node = nodes.get(i);
+            elements.add(CompletableFuture.supplyAsync(() ->
                     {
-                        StreamProviderHolder.streamProviderThreadLocal.set(streamProvider);
-                        ExecutionState executionStateForThread = executionState.copy();
-                        Result result = node.accept(new ExecutionNodeExecutor(identity, executionStateForThread));
-                        return Tuples.pair(result, executionStateForThread);
-                    }
-                }, executor
-        )));
+                        try (Scope scope = GlobalTracer.get().buildSpan("Execution for child - " + childIndex).startActive(true))
+                        {
+                            StreamProviderHolder.streamProviderThreadLocal.set(streamProvider);
+                            ExecutionState executionStateForThread = executionState.copy();
+                            Result result = node.accept(new ExecutionNodeExecutor(identity, executionStateForThread));
+                            return Tuples.pair(result, executionStateForThread);
+                        }
+                        finally
+                        {
+                            // These are pooled threads: without this the provider outlives the request and
+                            // is visible to whatever task runs next. PlanExecutor clears it the same way on
+                            // the request thread.
+                            StreamProviderHolder.streamProviderThreadLocal.remove();
+                        }
+                    }, executor
+            ));
+        }
 
         CompletableFuture<Void> allElements = CompletableFuture.allOf(elements.toArray(new CompletableFuture[0]));
 
@@ -121,7 +138,13 @@ public final class ConcurrentExecutionNodeExecutorPool implements AutoCloseable
                 ExecutionState state = resultExecutionStatePair.getTwo();
 
                 results.add(result);
-                executionState.activities.addAll(state.activities.select(a -> !executionState.activities.contains(a)));
+                // Append only what this child added. The previous form filtered with contains() against
+                // a list that grew as the merge proceeded, so k children contributing a activities each
+                // cost O((k*a)^2) equality checks and allocated an intermediate list per child.
+                if (state != executionState && state.activities.size() > parentActivityCount)
+                {
+                    executionState.activities.addAll(state.activities.subList(parentActivityCount, state.activities.size()));
+                }
             });
         }).join();
 
