@@ -52,8 +52,13 @@ public class UnitemporalConcurrentTest extends BaseTest
         Thread t3 = new Thread(r3);
         t3.start();
 
-        // Sleep for a while for tests to finish
-        Thread.sleep(10000);
+        // Join rather than sleep: this returns as soon as the three runners are done instead of always
+        // costing 10s, and it fails loudly if one of them hangs rather than silently asserting on partial data.
+        for (Thread t : new Thread[]{t1, t2, t3})
+        {
+            t.join(60000);
+            Assertions.assertFalse(t.isAlive(), "Ingest thread did not finish within 60s: " + t.getName());
+        }
 
         List<Map<String, Object>> tableData = h2Sink.executeQuery(String.format("select * from \"TEST\".\"%s\"", "main"));
         Assertions.assertEquals(5, tableData.size());
