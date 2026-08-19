@@ -14,6 +14,7 @@
 
 package org.finos.legend.engine.plan.execution.cache.test;
 
+import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import org.eclipse.collections.api.factory.Maps;
@@ -45,7 +46,7 @@ public class TestExecutionCache
 
         executionCache.get(1, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 1";
         });
         Assert.assertEquals("Value 1", executionCache.getIfPresent(1));
@@ -53,7 +54,7 @@ public class TestExecutionCache
 
         executionCache.get(2, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 2";
         });
         Assert.assertEquals("Value 2", executionCache.getIfPresent(2));
@@ -61,7 +62,7 @@ public class TestExecutionCache
 
         executionCache.get(3, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 3";
         });
 
@@ -73,6 +74,8 @@ public class TestExecutionCache
         Assert.assertEquals(3, executionCache.stats().loadCount());
         Assert.assertEquals(3, executionCache.stats().loadSuccessCount());
         Assert.assertEquals(0, executionCache.stats().loadFailureCount());
+        // Guava reports both of these in NANOseconds, so the thresholds below are 3us and 1us.
+        // A 1ms sleep per load clears them by three orders of magnitude; the loaders used to sleep 1s each.
         Assert.assertTrue(3000 <= executionCache.stats().totalLoadTime());
         Assert.assertTrue(1000 <= executionCache.stats().averageLoadPenalty());
     }
@@ -134,7 +137,7 @@ public class TestExecutionCache
 
         executionCache.get(1, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 1";
         });
         Assert.assertEquals("Value 1", executionCache.getIfPresent(1));
@@ -142,7 +145,7 @@ public class TestExecutionCache
 
         executionCache.get(2, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 2";
         });
         Assert.assertEquals("Value 2", executionCache.getIfPresent(2));
@@ -150,7 +153,7 @@ public class TestExecutionCache
 
         executionCache.get(3, () ->
         {
-            Thread.sleep(1000);
+            Thread.sleep(1);
             return "Value 3";
         });
 
@@ -174,22 +177,25 @@ public class TestExecutionCache
     }
 
     @Test
-    public void testExecutionCacheFromGuavaCacheTTL() throws InterruptedException
+    public void testExecutionCacheFromGuavaCacheTTL()
     {
-        Cache<Integer, String> guavaCache = CacheBuilder.newBuilder().recordStats().expireAfterWrite(10, TimeUnit.SECONDS).build();
+        // A controllable ticker rather than Thread.sleep: the cache's notion of time is what is under test,
+        // not the wall clock. This kept the assertions identical while removing 22s of sleeping.
+        SettableTicker ticker = new SettableTicker();
+        Cache<Integer, String> guavaCache = CacheBuilder.newBuilder().recordStats().ticker(ticker).expireAfterWrite(10, TimeUnit.SECONDS).build();
         ExecutionCache<Integer, String> executionCache = ExecutionCacheBuilder.fromGuavaCache(guavaCache);
 
         executionCache.get(1, () -> "Value 1");
         Assert.assertEquals(1, executionCache.estimatedSize());
         Assert.assertEquals("Value 1", executionCache.getIfPresent(1));
 
-        Thread.sleep(5000);
+        ticker.advance(5, TimeUnit.SECONDS);
 
         executionCache.get(2, () -> "Value 2");
         Assert.assertEquals(2, executionCache.estimatedSize());
         Assert.assertEquals("Value 2", executionCache.getIfPresent(2));
 
-        Thread.sleep(6000);
+        ticker.advance(6, TimeUnit.SECONDS);
 
         Assert.assertNull(executionCache.getIfPresent(1));
         Assert.assertEquals("Value 2", executionCache.getIfPresent(2));
@@ -197,17 +203,33 @@ public class TestExecutionCache
         executionCache.get(3, () -> "Value 3");
         Assert.assertEquals("Value 3", executionCache.getIfPresent(3));
 
-        Thread.sleep(5000);
+        ticker.advance(5, TimeUnit.SECONDS);
 
         Assert.assertNull(executionCache.getIfPresent(1));
         Assert.assertNull(executionCache.getIfPresent(2));
         Assert.assertEquals("Value 3", executionCache.getIfPresent(3));
 
-        Thread.sleep(6000);
+        ticker.advance(6, TimeUnit.SECONDS);
 
         Assert.assertNull(executionCache.getIfPresent(1));
         Assert.assertNull(executionCache.getIfPresent(2));
         Assert.assertNull(executionCache.getIfPresent(3));
         Assert.assertEquals(3, executionCache.stats().evictionCount());
+    }
+
+    private static class SettableTicker extends Ticker
+    {
+        private long nanos = 0L;
+
+        @Override
+        public long read()
+        {
+            return this.nanos;
+        }
+
+        void advance(long duration, TimeUnit unit)
+        {
+            this.nanos += unit.toNanos(duration);
+        }
     }
 }

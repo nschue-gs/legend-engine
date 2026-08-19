@@ -14,6 +14,7 @@
 
 package org.finos.legend.engine.plan.execution.stores.relational.test.full.graphFetch.cache;
 
+import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import org.eclipse.collections.api.factory.Sets;
@@ -101,8 +102,12 @@ public class TestPlanExecutionWithGraphFetchEqualityCache extends AlloyTestServe
     }
 
     @Test
-    public void testTimeToLive() throws IOException, JavaCompileException, InterruptedException
+    public void testTimeToLive() throws IOException, JavaCompileException
     {
+        // A controllable ticker rather than Thread.sleep: what is under test is the cache's TTL behaviour,
+        // not the wall clock. Removes 11s of sleeping from this module.
+        SettableTicker ticker = new SettableTicker();
+
         String expectedRes = "{\"builder\":{\"_type\":\"json\"},\"values\":{\"firstName\":\"Anthony\",\"lastName\":\"Allen\"}}";
 
         String fetchFunction = "###Pure\n" +
@@ -128,7 +133,7 @@ public class TestPlanExecutionWithGraphFetchEqualityCache extends AlloyTestServe
         SingleExecutionPlan plan = buildPlanForFetchFunction(fetchFunction);
 
         GraphFetchCacheByEqualityKeys personCache = ExecutionCacheBuilder.buildGraphFetchCacheByEqualityKeysFromGuavaCache(
-                CacheBuilder.newBuilder().recordStats().expireAfterWrite(10, TimeUnit.SECONDS).build(),
+                CacheBuilder.newBuilder().recordStats().ticker(ticker).expireAfterWrite(10, TimeUnit.SECONDS).build(),
                 "meta::relational::tests::simpleRelationalMappingInc",
                 "meta_relational_tests_model_simple_Person"
         );
@@ -148,7 +153,7 @@ public class TestPlanExecutionWithGraphFetchEqualityCache extends AlloyTestServe
         Assert.assertEquals(1, personCache.getExecutionCache().stats().hitCount());
         Assert.assertEquals(1, personCache.getExecutionCache().stats().missCount());
 
-        Thread.sleep(11000);
+        ticker.advance(11, TimeUnit.SECONDS);
 
         result = (JsonStreamingResult) planExecutor.execute(plan, params, null, planExecutionContext);
         res = result.flush(new JsonStreamToJsonDefaultSerializer(result));
@@ -738,5 +743,21 @@ public class TestPlanExecutionWithGraphFetchEqualityCache extends AlloyTestServe
                 Root_meta_relational_executionPlan_platformBinding_legendJava_relationalExtensionsWithLegendJavaPlatformBinding__Extension_MANY_(pureModel.getExecutionSupport()),
                 LegendPlanTransformers.transformers
         );
+    }
+
+    private static class SettableTicker extends Ticker
+    {
+        private long nanos = 0L;
+
+        @Override
+        public long read()
+        {
+            return this.nanos;
+        }
+
+        void advance(long duration, TimeUnit unit)
+        {
+            this.nanos += unit.toNanos(duration);
+        }
     }
 }
