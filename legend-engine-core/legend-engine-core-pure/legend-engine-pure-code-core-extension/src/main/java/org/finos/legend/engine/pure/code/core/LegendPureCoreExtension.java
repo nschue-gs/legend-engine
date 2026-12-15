@@ -22,7 +22,6 @@ import org.finos.legend.pure.m3.execution.ExecutionSupport;
 import org.finos.legend.pure.runtime.java.compiled.execution.CompiledExecutionSupport;
 
 import java.lang.reflect.Method;
-import java.util.List;
 
 public interface LegendPureCoreExtension extends LegendExtension
 {
@@ -46,10 +45,7 @@ public interface LegendPureCoreExtension extends LegendExtension
         {
             Class<?> cl = ((CompiledExecutionSupport) es).getClassLoader().loadClass("org.finos.legend.pure.generated." + functionFile().replace("/", "_").replace(".pure", ""));
             Method m = cl.getMethod("Root_" + functionSignature().replace("::", "_"), ExecutionSupport.class);
-            Object res = m.invoke(null, es);
-            return (res instanceof List) ?
-                    (RichIterable<? extends Root_meta_pure_extension_Extension>) res :
-                    org.eclipse.collections.impl.factory.Lists.mutable.with((Root_meta_pure_extension_Extension) m.invoke(null, es));
+            return PureCoreExtensionFunctions.invoke(m, es);
         }
         catch (Exception e)
         {
