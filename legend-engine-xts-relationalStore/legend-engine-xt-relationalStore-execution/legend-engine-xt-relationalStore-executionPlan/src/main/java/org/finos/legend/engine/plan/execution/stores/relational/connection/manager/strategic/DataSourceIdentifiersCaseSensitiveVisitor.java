@@ -23,16 +23,32 @@ import org.finos.legend.engine.protocol.pure.v1.model.packageableElement.store.r
 
 import java.util.Objects;
 import java.util.ServiceLoader;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class DataSourceIdentifiersCaseSensitiveVisitor implements DatasourceSpecificationVisitor<Boolean>
 {
+    private static final AtomicReference<MutableList<StrategicConnectionExtension>> EXTENSIONS = new AtomicReference<>();
+
     public Boolean visit(DatasourceSpecification datasourceSpecification)
     {
-        MutableList<StrategicConnectionExtension> extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
         return ListIterate
-                .collect(extensions, extension -> extension.getIdentifiersCaseSensitivity(datasourceSpecification))
+                .collect(strategicConnectionExtensions(), extension -> extension.getIdentifiersCaseSensitivity(datasourceSpecification))
                 .select(Objects::nonNull)
                 .getFirstOptional()
                 .orElse(null);
+    }
+
+    /**
+     * Registered extensions, discovered once.
+     *
+     * <p>This visitor is created for every {@code RelationalResult} (via {@code DatabaseIdentifiersCaseSensitiveVisitor}),
+     * and each visit did a {@code ServiceLoader.load} plus a full iteration, instantiating every provider reflectively.
+     * The set of registered extensions cannot change while the process runs.
+     */
+    private static MutableList<StrategicConnectionExtension> strategicConnectionExtensions()
+    {
+        return EXTENSIONS.updateAndGet(existing -> existing != null
+                ? existing
+                : Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty()));
     }
 }
