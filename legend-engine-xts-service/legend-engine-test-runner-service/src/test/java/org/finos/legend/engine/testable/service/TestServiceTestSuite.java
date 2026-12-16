@@ -19,6 +19,7 @@ import net.javacrumbs.jsonunit.JsonMatchers;
 import org.finos.legend.engine.language.pure.compiler.Compiler;
 import org.finos.legend.engine.language.pure.compiler.toPureGraph.PureModel;
 import org.finos.legend.engine.language.pure.grammar.from.PureGrammarParser;
+import org.finos.legend.engine.plan.execution.stores.relational.connection.ds.state.ConnectionStateManager;
 import org.finos.legend.engine.protocol.pure.PureClientVersions;
 import org.finos.legend.engine.protocol.pure.v1.model.context.PureModelContextData;
 import org.finos.legend.engine.protocol.pure.v1.model.test.assertion.status.AssertFail;
@@ -3951,6 +3952,24 @@ public class TestServiceTestSuite
         Assert.assertEquals("testModelStoreTestSuites::service::DocM2MService", qaTestResult.testable);
         Assert.assertEquals("testSuite1", qaTestResult.testSuiteId);
         Assert.assertEquals("test1", qaTestResult.atomicTestId);
+    }
+
+    @Test
+    public void testRelationalServiceTestReturnsItsConnections()
+    {
+        long checkedOutBefore = checkedOutConnections();
+        List<TestResult> relationalTestResult = executeServiceTest("testable/relational/", "legend-testable-relational-model.pure", "legend-testable-relational-service-parameters.pure", "service::RelationalServiceWithParams");
+        Assert.assertEquals(1, relationalTestResult.size());
+        Assert.assertEquals(TestExecutionStatus.PASS, ((TestExecuted) relationalTestResult.get(0)).testExecutionStatus);
+        // every execution's result must be closed: a leaked one keeps a pooled connection checked out for good
+        Assert.assertEquals(checkedOutBefore, checkedOutConnections());
+    }
+
+    private static long checkedOutConnections()
+    {
+        return ConnectionStateManager.getInstance().getConnectionStateManagerPOJO().getStores().stream()
+                .mapToLong(store -> store.aggregatedPoolStats.activeConnections)
+                .sum();
     }
 
     private List<TestResult> executeServiceTest(String basePath, String grammar, String service, String fullPath)
