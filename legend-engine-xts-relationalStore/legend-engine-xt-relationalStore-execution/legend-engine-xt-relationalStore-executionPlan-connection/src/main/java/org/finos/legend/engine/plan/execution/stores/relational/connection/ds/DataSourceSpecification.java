@@ -57,6 +57,7 @@ public abstract class DataSourceSpecification
     protected static final int HIKARICP_DEFAULT_MIN_IDLE = 0;
     // minIdle 0 means housekeeper will always try to keep the pool empty if there are not really active connection
     private static final long HIKARICP_DEFAULT_HOUSEKEEPER_FREQ_IN_MS = SECONDS.toMillis(30L);
+    protected static final long TEST_DATA_IDLE_TIMEOUT_MS = SECONDS.toMillis(10);
     //default house keeping interval is 30 seconds
     //house keeper evicts connections if:
     // - they are unused and idleTimeout is reached(defaults to 10 min)
@@ -251,8 +252,25 @@ public abstract class DataSourceSpecification
         }
     }
 
+    /**
+     * True when this pool exists to serve test data that is loaded into a fresh database on every checkout.
+     *
+     * <p>An idle connection in such a pool holds memory and nothing else, so idle connections are released after
+     * {@link #TEST_DATA_IDLE_TIMEOUT_MS}, and {@link ConnectionStateManager#evictIdleTestDataPools()} evicts the whole
+     * pool once it has been idle for a short while rather than the usual ten minutes.
+     */
+    public boolean isTestDataPool()
+    {
+        return false;
+    }
+
     protected void configurePool(HikariConfig poolConfig)
     {
+        if (isTestDataPool())
+        {
+            // 10s is HikariCP's minimum; anything lower is silently reset to its 10 minute default.
+            poolConfig.setIdleTimeout(TEST_DATA_IDLE_TIMEOUT_MS);
+        }
     }
 
     private static HikariDataSource newHikariDataSource(HikariConfig jdbcConfig)

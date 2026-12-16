@@ -14,7 +14,6 @@
 
 package org.finos.legend.engine.plan.execution.stores.relational.connection.ds.specifications;
 
-import com.zaxxer.hikari.HikariConfig;
 import org.finos.legend.engine.plan.execution.stores.relational.connection.authentication.AuthenticationStrategy;
 import org.finos.legend.engine.plan.execution.stores.relational.connection.driver.DatabaseManager;
 import org.finos.legend.engine.plan.execution.stores.relational.connection.driver.vendors.h2.H2Manager;
@@ -31,8 +30,6 @@ import java.util.Properties;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
-import static java.util.concurrent.TimeUnit.SECONDS;
-
 
 public class LocalH2DataSourceSpecification extends StaticDataSourceSpecification
 {
@@ -42,7 +39,6 @@ public class LocalH2DataSourceSpecification extends StaticDataSourceSpecificatio
 
     private static final int MAX_POOL_SIZE = 100;
     private static final int MIN_POOL_SIZE = 0;
-    private static final long TEST_DATA_IDLE_TIMEOUT_MS = SECONDS.toMillis(10);
 
     public LocalH2DataSourceSpecification(List<String> setupSQLs, DatabaseManager databaseManager, AuthenticationStrategy authenticationStrategy)
     {
@@ -55,18 +51,9 @@ public class LocalH2DataSourceSpecification extends StaticDataSourceSpecificatio
     }
 
     @Override
-    protected void configurePool(HikariConfig poolConfig)
+    public boolean isTestDataPool()
     {
-        if (hasTestDataSetupSqls())
-        {
-            // Each pooled connection owns a private in-memory database that is reloaded on every checkout, so an idle connection
-            // only pins memory. 10s is HikariCP's minimum; anything lower is silently reset to its 10 minute default.
-            poolConfig.setIdleTimeout(TEST_DATA_IDLE_TIMEOUT_MS);
-        }
-    }
-
-    private boolean hasTestDataSetupSqls()
-    {
+        // Each pooled connection owns a private in-memory database that is reloaded on every checkout.
         List<String> testDataSetupSqls = ((LocalH2DataSourceSpecificationKey) this.datasourceKey).getTestDataSetupSqls();
         return testDataSetupSqls != null && !testDataSetupSqls.isEmpty();
     }
@@ -78,7 +65,7 @@ public class LocalH2DataSourceSpecification extends StaticDataSourceSpecificatio
         LocalH2DataSourceSpecificationKey _key = (LocalH2DataSourceSpecificationKey) this.datasourceKey;
 
 
-        if (hasTestDataSetupSqls())
+        if (isTestDataPool())
         {
             try
             {

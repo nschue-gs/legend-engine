@@ -46,6 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -116,6 +117,8 @@ public class ConnectionStateManager implements Closeable
 
     public static final long DEFAULT_EVICTION_DURATION_IN_SECONDS = Duration.ofMinutes(10).getSeconds();
     public static String EVICTION_DURATION_SYSTEM_PROPERTY = "org.finos.legend.engine.execution.connectionStateEvictionDurationInSeconds";
+    public static final long DEFAULT_TEST_DATA_EVICTION_DURATION_IN_SECONDS = 60;
+    public static final String TEST_DATA_EVICTION_DURATION_SYSTEM_PROPERTY = "org.finos.legend.engine.execution.testDataConnectionStateEvictionDurationInSeconds";
 
     public static String POOL_NAME_KEY = "POOL_NAME_KEY";
     public static final String INCLUDE_CREDENTIAL_ID_IN_POOL_NAME_PROPERTY = "org.finos.legend.engine.execution.connectionPoolNameIncludesCredentialId";
@@ -179,6 +182,7 @@ public class ConnectionStateManager implements Closeable
     private final ConcurrentMutableMap<String, DataSourceWithStatistics> connectionPools = ConcurrentHashMap.newMap();
 
     private Clock clock;
+    private final Duration testDataEvictionDuration = Duration.ofSeconds(Long.getLong(TEST_DATA_EVICTION_DURATION_SYSTEM_PROPERTY, DEFAULT_TEST_DATA_EVICTION_DURATION_IN_SECONDS));
 
     public Clock getClock()
     {
@@ -221,7 +225,8 @@ public class ConnectionStateManager implements Closeable
         synchronized (poolLockManager.getLock(poolName))
         {
             DataSourceWithStatistics currentState = this.connectionPools.get(poolName);
-            if (currentState.getStatistics().equals(expectedState))
+            // null when another thread evicted it after the candidates were gathered
+            if (currentState != null && currentState.getStatistics().equals(expectedState))
             {
                 currentState.close();
                 this.connectionPools.remove(poolName);
@@ -232,8 +237,13 @@ public class ConnectionStateManager implements Closeable
 
     protected Set<Pair<String, DataSourceStatistics>> findUnusedPoolsOlderThan(Duration duration)
     {
+        return findUnusedPoolsOlderThan(duration, ds -> true);
+    }
+
+    private Set<Pair<String, DataSourceStatistics>> findUnusedPoolsOlderThan(Duration duration, Predicate<DataSourceWithStatistics> eligible)
+    {
         return this.connectionPools.values().stream()
-                .filter(ds -> ds.getStatistics().getLastConnectionRequestAge() > duration.toMillis() && !ds.hasActiveConnections())
+                .filter(ds -> ds.getStatistics().getLastConnectionRequestAge() > duration.toMillis() && eligible.test(ds) && !ds.hasActiveConnections())
                 .map(ds -> Tuples.pair(ds.getPoolName(), DataSourceStatistics.clone(ds.getStatistics())))
                 .collect(Collectors.toSet());
     }
@@ -249,6 +259,38 @@ public class ConnectionStateManager implements Closeable
             this.atomicallyRemovePool(pool.getOne(), pool.getTwo());
             MetricsHandler.removeConnectionMetrics(pool.getOne());
         });
+    }
+
+    /**
+     * Evicts test-data pools (see {@link DataSourceSpecification#isTestDataPool()}) that have not been used for
+     * {@link #TEST_DATA_EVICTION_DURATION_SYSTEM_PROPERTY} seconds (default 60).
+     *
+     * <p>Every distinct test-data set gets its own pool, and a pool keeps its HikariCP threads (and, for LocalH2, a TCP
+     * handler thread per connection on the test server) until the regular housekeeper evicts it after ten idle minutes.
+     * A JVM running many test suites, such as an SDLC test run or an EMIT-style corpus, therefore accumulates thousands
+     * of threads and the test databases they hold: one measured run reached 4,649 threads and a full heap. A test-data
+     * pool reloads its data on every checkout, so evicting it early costs only a pool rebuild on the next use.
+     *
+     * <p>Called whenever a test-data pool is created, which is exactly when their number grows; no extra thread is needed.
+     */
+    public void evictIdleTestDataPools()
+    {
+        Set<Pair<String, DataSourceStatistics>> entriesToPurge = this.findUnusedPoolsOlderThan(this.testDataEvictionDuration, ConnectionStateManager::isTestDataPool);
+        if (!entriesToPurge.isEmpty())
+        {
+            LOGGER.info("Evicting {} idle test data pools", entriesToPurge.size());
+            entriesToPurge.forEach(pool ->
+            {
+                this.atomicallyRemovePool(pool.getOne(), pool.getTwo());
+                MetricsHandler.removeConnectionMetrics(pool.getOne());
+            });
+        }
+    }
+
+    private static boolean isTestDataPool(DataSourceWithStatistics pool)
+    {
+        DataSourceSpecification specification = pool.getDataSourceSpecification();
+        return specification != null && specification.isTestDataPool();
     }
 
     private void evictPool(String poolName)
@@ -384,6 +426,7 @@ public class ConnectionStateManager implements Closeable
         //thread1 creates poolOne , thread2 enters block and check if indeed the pools does not exist, so will skip
         //this will ensure threads will wait for pool creation while only locking in the scenario there is no pool
         //not for every pool request
+        boolean createdPool = false;
         if (dataSource == null)
         {
             synchronized (poolLockManager.getLock(poolName))
@@ -391,6 +434,7 @@ public class ConnectionStateManager implements Closeable
                 dataSource = this.connectionPools.getIfAbsentPut(poolName, dsSupplier).getDataSource();
                 if (dataSource == null)
                 {
+                    createdPool = true;
                     LOGGER.info("Pool not found for [{}] for datasource [{}], creating one", principal, connectionKey.shortId());
                     try
                     {
@@ -407,6 +451,11 @@ public class ConnectionStateManager implements Closeable
                     }
                 }
             }
+        }
+        // outside the pool's lock: eviction takes other pools' locks
+        if (createdPool && dataSourceSpecification.isTestDataPool())
+        {
+            evictIdleTestDataPools();
         }
 
 

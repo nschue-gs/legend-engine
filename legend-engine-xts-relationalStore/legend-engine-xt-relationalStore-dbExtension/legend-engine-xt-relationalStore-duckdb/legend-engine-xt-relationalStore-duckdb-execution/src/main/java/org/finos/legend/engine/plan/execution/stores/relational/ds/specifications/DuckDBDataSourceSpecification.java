@@ -24,6 +24,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Properties;
 import java.util.function.Supplier;
 
@@ -46,6 +47,14 @@ public class DuckDBDataSourceSpecification extends DataSourceSpecification
     public DuckDBDataSourceSpecification(DuckDBDataSourceSpecificationKey key, DatabaseManager databaseManager, AuthenticationStrategy authenticationStrategy)
     {
         this(key, databaseManager, authenticationStrategy, new Properties());
+    }
+
+    @Override
+    public boolean isTestDataPool()
+    {
+        // The test data is executed against every connection on checkout (see getConnection).
+        List<String> testDataSetupSqls = ((DuckDBDataSourceSpecificationKey) this.datasourceKey).getTestDataSetupSqls();
+        return testDataSetupSqls != null && !testDataSetupSqls.isEmpty();
     }
 
     @Override
