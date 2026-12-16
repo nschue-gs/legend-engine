@@ -210,42 +210,58 @@ public class ServiceTestRunner implements TestRunner
                 }
             }
 
-            Result result = this.planExecutor.execute(executionPlan, parameters);
-
             boolean isResultReusable = executionPlan.rootExecutionNode.isResultPrimitiveType();
-            if (isResultReusable && result instanceof StreamingResult)
-            {
-                result = new ConstantResult(((StreamingResult) result).flush(((StreamingResult) result).getSerializer(testSerializationFormat)));
-            }
-
             List<AssertionStatus> assertionStatusList = Lists.mutable.empty();
-            for (TestAssertion assertion : serviceTest.assertions)
+            // Evaluating an assertion consumes a non-reusable result, so each assertion after the first gets a fresh
+            // execution. The plan used to be re-executed *after* every assertion instead, which left the last result
+            // unconsumed and never closed - holding a pooled connection checked out for good, one per service test.
+            Result result = null;
+            try
             {
-                AssertionStatus status = assertion.accept(new TestAssertionEvaluator(result, testSerializationFormat, relationAssertionColumnTypes));
-                if (status == null)
+                result = this.planExecutor.execute(executionPlan, parameters);
+                if (isResultReusable && result instanceof StreamingResult)
                 {
-                    throw new RuntimeException("Can't evaluate the test assertion: '" + assertion.id + "'");
-                }
-                assertionStatusList.add(status);
-                if (!isResultReusable)
-                {
-                    result = this.planExecutor.execute(executionPlan, parameters);
+                    result = new ConstantResult(((StreamingResult) result).flush(((StreamingResult) result).getSerializer(testSerializationFormat)));
                 }
 
-                if (status instanceof EqualToJsonAssertFail)
+                boolean first = true;
+                for (TestAssertion assertion : serviceTest.assertions)
                 {
-                    span.log("ASSERTION: " + assertion.id + " FAILED");
-                    span.log("EXPECTED: " + ((EqualToJsonAssertFail) status).expected);
-                    span.log("ACTUAL: " + ((EqualToJsonAssertFail) status).actual);
+                    if (!first && !isResultReusable)
+                    {
+                        result.close();
+                        result = this.planExecutor.execute(executionPlan, parameters);
+                    }
+                    first = false;
+                    AssertionStatus status = assertion.accept(new TestAssertionEvaluator(result, testSerializationFormat, relationAssertionColumnTypes));
+                    if (status == null)
+                    {
+                        throw new RuntimeException("Can't evaluate the test assertion: '" + assertion.id + "'");
+                    }
+                    assertionStatusList.add(status);
+
+                    if (status instanceof EqualToJsonAssertFail)
+                    {
+                        span.log("ASSERTION: " + assertion.id + " FAILED");
+                        span.log("EXPECTED: " + ((EqualToJsonAssertFail) status).expected);
+                        span.log("ACTUAL: " + ((EqualToJsonAssertFail) status).actual);
+                    }
+                    else if (status instanceof AssertFail)
+                    {
+                        span.log("ASSERTION: " + assertion.id + " FAILED");
+                        span.log("MESSAGE: " + ((AssertFail) status).message);
+                    }
+                    else
+                    {
+                        span.log("ASSERTION: " + assertion.id + " PASSED");
+                    }
                 }
-                else if (status instanceof AssertFail)
+            }
+            finally
+            {
+                if (result != null)
                 {
-                    span.log("ASSERTION: " + assertion.id + " FAILED");
-                    span.log("MESSAGE: " + ((AssertFail) status).message);
-                }
-                else
-                {
-                    span.log("ASSERTION: " + assertion.id + " PASSED");
+                    result.close();
                 }
             }
 
