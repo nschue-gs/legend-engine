@@ -22,6 +22,7 @@ import org.finos.legend.engine.plan.execution.stores.relational.connection.ds.Da
 import org.finos.legend.engine.plan.execution.stores.relational.connection.ds.specifications.LocalH2DataSourceSpecification;
 import org.finos.legend.engine.shared.core.identity.Credential;
 import org.finos.legend.engine.shared.core.identity.Identity;
+import org.finos.legend.engine.shared.core.operational.prometheus.MetricsHandler;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
@@ -206,6 +207,8 @@ public class TestConnectionStateManager extends TestConnectionManagement
 
         ConnectionStateManager.ConnectionStateHousekeepingTask houseKeeper = new ConnectionStateManager.ConnectionStateHousekeepingTask(Duration.ofMinutes(5).getSeconds());
         String pool1 = connectionStateManager.poolNameFor(user1, ds1.getConnectionKey());
+        // the metrics registry is global; don't depend on another test having evicted this pool name
+        MetricsHandler.removeConnectionMetrics(pool1);
 
         //create new pool entry with new request connections
         requestConnection(user1, ds1);
@@ -263,7 +266,8 @@ public class TestConnectionStateManager extends TestConnectionManagement
         Identity user2 = new Identity("user2");
         Identity user3 = new Identity("user3");
 
-        DataSourceSpecification ds1 = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T1"));
+        // no test data: test data pools are evicted much sooner (see testIdleTestDataPoolsAreEvictedWhenANewTestDataPoolIsCreated)
+        DataSourceSpecification ds1 = buildLocalDataSourceSpecification(Collections.emptyList());
         DataSourceSpecification ds2 = buildLocalDataSourceSpecification(Collections.emptyList());
 
         String pool1 = connectionStateManager.poolNameFor(user1, ds1.getConnectionKey());
@@ -311,6 +315,50 @@ public class TestConnectionStateManager extends TestConnectionManagement
         assertPoolExists(true, user3.getName(), ds1.getConnectionKey());
         Assert.assertEquals(1, connectionStateManager.size());
         assertPoolStateExists(pool3);
+    }
+
+    @Test
+    public void testIdleTestDataPoolsAreEvictedWhenANewTestDataPoolIsCreated() throws SQLException
+    {
+        Identity user = new Identity("user1");
+        DataSourceSpecification testData1 = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T1"));
+        DataSourceSpecification testData2 = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T2"));
+        DataSourceSpecification noTestData = buildLocalDataSourceSpecification(Collections.emptyList());
+        Assert.assertTrue(testData1.isTestDataPool());
+        Assert.assertFalse(noTestData.isTestDataPool());
+
+        requestConnection(user, testData1).close();
+        requestConnection(user, noTestData).close();
+
+        clock.advance(Duration.ofSeconds(ConnectionStateManager.DEFAULT_TEST_DATA_EVICTION_DURATION_IN_SECONDS + 1));
+        requestConnection(user, testData2).close();
+
+        assertPoolExists(false, user.getName(), testData1.getConnectionKey());
+        assertPoolExists(true, user.getName(), noTestData.getConnectionKey());
+        assertPoolExists(true, user.getName(), testData2.getConnectionKey());
+        Assert.assertEquals(2, connectionStateManager.size());
+
+        // an evicted test data pool is rebuilt transparently on its next use
+        requestConnection(user, testData1).close();
+        assertPoolExists(true, user.getName(), testData1.getConnectionKey());
+    }
+
+    @Test
+    public void testRecentlyUsedOrBusyTestDataPoolsAreNotEvicted() throws SQLException
+    {
+        Identity user = new Identity("user1");
+        DataSourceSpecification recent = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T1"));
+        DataSourceSpecification busy = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T2"));
+        DataSourceSpecification newcomer = buildLocalDataSourceSpecification(Arrays.asList("DROP TABLE IF EXISTS T3"));
+
+        Connection held = requestConnection(user, busy);
+        clock.advance(Duration.ofSeconds(ConnectionStateManager.DEFAULT_TEST_DATA_EVICTION_DURATION_IN_SECONDS + 1));
+        requestConnection(user, recent).close();
+        requestConnection(user, newcomer).close();
+
+        assertPoolExists(true, user.getName(), recent.getConnectionKey());
+        assertPoolExists(true, user.getName(), busy.getConnectionKey());
+        held.close();
     }
 
     @Test
