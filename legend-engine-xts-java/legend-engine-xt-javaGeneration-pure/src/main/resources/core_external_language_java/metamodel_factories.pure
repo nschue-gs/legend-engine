@@ -819,18 +819,30 @@ function meta::external::language::java::factory::addConstructor(class:meta::ext
 // TODO This is only needed by API knowledge so we can eliminate this if we change that to a decision instead of data structure creation (and make it more efficient)
 function meta::external::language::java::factory::addMethodIfMissing(class:meta::external::language::java::metamodel::Class[1], method:meta::external::language::java::metamodel::Method[1]):meta::external::language::java::metamodel::Class[1]
 {
-   let existing = $class.methods->filter({m| $m.name == $method.name && $m.parameters.type == $method.parameters.type});
-   if($existing->isEmpty(),
-      | ^$class(methods = $class.methods->concatenate($method->addFunctionType($class))),
-      | $class
+   if($class->hasMethodWithSignature($method),
+      | $class,
+      | ^$class(methods = $class.methods->concatenate($method->addFunctionType($class)))
    );
 }
 
 function meta::external::language::java::factory::addMethod(class:meta::external::language::java::metamodel::Class[1], method:meta::external::language::java::metamodel::Method[1]):meta::external::language::java::metamodel::Class[1]
 {
-   let existing = $class.methods->filter({m| $m.name == $method.name && $m.parameters.type == $method.parameters.type});
-   assert($existing->isEmpty(), |$class->println(); 'Method already exists: '+$method->methodSignature(););
+   assert(!$class->hasMethodWithSignature($method), |$class->println(); 'Method already exists: '+$method->methodSignature(););
    ^$class(methods = $class.methods->concatenate($method->addFunctionType($class)));
+}
+
+// Called once per method added, so a class of n methods costs n²/2 of these checks: keep the per-method
+// work minimal. The name comparison (eq on two String[1]) is the cheap filter; the parameter types of the
+// new method are computed once, not once per same-named method.
+function <<access.private>> meta::external::language::java::factory::hasMethodWithSignature(class:meta::external::language::java::metamodel::Class[1], method:meta::external::language::java::metamodel::Method[1]):Boolean[1]
+{
+   let name = $method.name;
+   let sameName = $class.methods->filter(m | $m.name->eq($name));
+   if($sameName->isEmpty(),
+      | false,
+      | let parameterTypes = $method.parameters.type;
+        $sameName->exists(m | $m.parameters.type == $parameterTypes);
+   );
 }
 
 function meta::external::language::java::factory::addMethod(class:meta::external::language::java::metamodel::Class[1], builder:Function<{meta::external::language::java::metamodel::Class[1]->meta::external::language::java::metamodel::Method[1]}>[1]):meta::external::language::java::metamodel::Class[1]
@@ -986,7 +998,9 @@ function meta::external::language::java::factory::javaModifiers(modifiers:String
 
 function meta::external::language::java::factory::javaModifier(modifier:String[1]): meta::external::language::java::metamodel::Modifier[1]
 {
-   meta::external::language::java::metamodel::Modifier->enumValues()->filter(v|$v.name->toLower() == $modifier)->toOne()->cast(@meta::external::language::java::metamodel::Modifier);
+   // Modifier names are the Java keyword with its first letter upper-cased (public -> Public), so look the
+   // value up by name instead of lower-casing every value's name on each call.
+   meta::external::language::java::metamodel::Modifier->extractEnumValue($modifier->substring(0, 1)->toUpper() + $modifier->substring(1))->cast(@meta::external::language::java::metamodel::Modifier);
 }
 
 function meta::external::language::java::factory::javaTypeVar(name:String[1]): meta::external::language::java::metamodel::TypeVariable[1]
