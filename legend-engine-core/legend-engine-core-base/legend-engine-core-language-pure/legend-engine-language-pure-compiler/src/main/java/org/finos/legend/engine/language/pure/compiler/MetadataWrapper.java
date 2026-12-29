@@ -83,6 +83,36 @@ public class MetadataWrapper implements Metadata
         }
     }
 
+    // False means unknown: ids that aren't plain element paths, such as units, can only be checked by looking them up.
+    public boolean isKnownToBeMissing(String id)
+    {
+        if (id == null || !this.lazy.supportsElementByPath())
+        {
+            return false;
+        }
+        String path = id.startsWith("Root::") ? id.substring(6) : id;
+        return isPlainElementPath(path) &&
+                !this.lazy.hasElement(path) &&
+                (this.pureModel == null || this.pureModel.getTypeFromIndex(path) == null);
+    }
+
+    private static boolean isPlainElementPath(String path)
+    {
+        if (path.isEmpty() || M3Paths.Root.equals(path) || path.charAt(0) == ':')
+        {
+            return false;
+        }
+        for (int i = 0; i < path.length(); i++)
+        {
+            char c = path.charAt(i);
+            if (c != ':' && c != '_' && c != '$' && !Character.isLetterOrDigit(c))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public MapIterable<String, CoreInstance> getMetadata(String classifier)
     {

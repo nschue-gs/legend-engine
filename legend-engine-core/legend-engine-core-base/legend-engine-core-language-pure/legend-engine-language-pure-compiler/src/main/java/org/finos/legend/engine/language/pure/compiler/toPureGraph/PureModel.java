@@ -150,6 +150,7 @@ public class PureModel implements IPureModel
     private static final ConcurrentMutableMap<String, MutableMap<String, org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.function.Function<? extends Object>>> fcache = ConcurrentHashMap.newMap();
 
     private final CompiledExecutionSupport executionSupport;
+    private final MetadataWrapper metadataWrapper;
     private final DeploymentMode deploymentMode;
     private final PureModelProcessParameter pureModelProcessParameter;
     private final org.finos.legend.pure.m3.coreinstance.Package root = new Package_Impl(M3Paths.Root)._name(M3Paths.Root);
@@ -211,9 +212,11 @@ public class PureModel implements IPureModel
             {
                 console.disable();
             }
+            Metadata metadata = metaData == null ? new MetadataWrapper(this.root, METADATA_LAZY, this) : metaData;
+            this.metadataWrapper = metadata instanceof MetadataWrapper ? (MetadataWrapper) metadata : null;
             this.executionSupport = new CompiledExecutionSupport(
                     new JavaCompilerState(null, classLoader),
-                    new CompiledProcessorSupport(classLoader, metaData == null ? new MetadataWrapper(this.root, METADATA_LAZY, this) : metaData, Sets.mutable.empty()),
+                    new CompiledProcessorSupport(classLoader, metadata, Sets.mutable.empty()),
                     null,
                     new CompositeCodeStorage(
                             new ClassLoaderCodeStorage(repositories),
@@ -821,6 +824,10 @@ public class PureModel implements IPureModel
 
     private <T> T tryGetFromMetadataAccessor(String id, BiFunction<? super MetadataAccessor, ? super String, ? extends T> function)
     {
+        if (this.metadataWrapper != null && this.metadataWrapper.isKnownToBeMissing(id))
+        {
+            return null;
+        }
         try
         {
             return function.apply(this.executionSupport.getMetadataAccessor(), id);
