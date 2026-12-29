@@ -231,6 +231,12 @@ public class CompileContext
 
     public <T> T resolve(String path, SourceInformation sourceInformation, Function<String, T> resolver)
     {
+        return resolve(path, sourceInformation, resolver, resolver);
+    }
+
+    // Most imported packages don't have the element, so importResolver returns null where resolver throws.
+    public <T> T resolve(String path, SourceInformation sourceInformation, Function<String, T> resolver, Function<String, T> importResolver)
+    {
         if (path == null)
         {
             throw new EngineException("Can't resolve from 'null' path", SourceInformation.getUnknownSourceInformation(), EngineErrorType.COMPILATION);
@@ -250,7 +256,7 @@ public class CompileContext
 
         // NOTE: here we make the assumption that we have populated the indices properly so the same element
         // is not referred using 2 different paths in the same element index
-        MutableMap<String, T> results = searchImports(path, resolver);
+        MutableMap<String, T> results = searchImports(path, importResolver);
         switch (results.size())
         {
             case 0:
@@ -304,7 +310,7 @@ public class CompileContext
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Type resolveType(String fullPath, SourceInformation sourceInformation)
     {
-        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getType(path, sourceInformation));
+        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getType(path, sourceInformation), this.pureModel::getType_safe);
     }
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?> resolveClass(String fullPath)
@@ -314,7 +320,7 @@ public class CompileContext
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?> resolveClass(String fullPath, SourceInformation sourceInformation)
     {
-        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getClass(path, sourceInformation));
+        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getClass(path, sourceInformation), this.pureModel::getClass_safe);
     }
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.PropertyOwner resolvePropertyOwner(String fullPath, SourceInformation sourceInformation)
@@ -359,7 +365,7 @@ public class CompileContext
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.extension.Profile resolveProfile(String fullPath, SourceInformation sourceInformation)
     {
-        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getProfile(path, sourceInformation));
+        return this.resolve(fullPath, sourceInformation, path -> this.pureModel.getProfile(path, sourceInformation), this.pureModel::getProfile_safe);
     }
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.function.ConcreteFunctionDefinition<?> resolveConcreteFunctionDefinition(String fullPath, SourceInformation sourceInformation)

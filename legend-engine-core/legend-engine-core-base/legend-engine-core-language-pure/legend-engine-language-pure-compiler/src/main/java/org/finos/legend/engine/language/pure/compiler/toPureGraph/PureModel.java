@@ -1068,12 +1068,18 @@ public class PureModel implements IPureModel
 
     public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?> getClass(String fullPath, SourceInformation sourceInformation)
     {
-        Type type = getType_safe(fullPath);
-        if (!(type instanceof org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class))
+        org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?> cls = getClass_safe(fullPath);
+        if (cls == null)
         {
             throw new EngineException("Can't find class '" + fullPath + "'", sourceInformation, EngineErrorType.COMPILATION);
         }
-        return (org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?>) type;
+        return cls;
+    }
+
+    public org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?> getClass_safe(String fullPath)
+    {
+        Type type = getType_safe(fullPath);
+        return (type instanceof org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class) ? (org.finos.legend.pure.m3.coreinstance.meta.pure.metamodel.type.Class<?>) type : null;
     }
 
     public PropertyOwner getPropertyOwner(String fullPath, SourceInformation sourceInformation)
