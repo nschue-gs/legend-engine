@@ -162,6 +162,32 @@ public class TestFreeMarkerExecutor
                 "Encountered \"\\\", listagg(\\\"\", but was expecting one of:", RuntimeException.class, () -> processRecursivelyWithFlagSwitching(sqlQuery6, new HashMap<String, String>(), "", ""));
     }
 
+    @Test
+    public void testParsedTemplateIsReusedWithNewValues()
+    {
+        FreeMarkerExecutor.TEMPLATE_CACHE.invalidateAll();
+        for (String value : Arrays.asList("a", "b", "c"))
+        {
+            Assert.assertEquals("reused " + value, processRecursively("reused ${v}", Collections.singletonMap("v", value), ""));
+        }
+        Assert.assertEquals(1, FreeMarkerExecutor.TEMPLATE_CACHE.size());
+    }
+
+    @Test
+    public void testTemplateCacheIsBoundedBySourceLength()
+    {
+        char[] padding = new char[1_000_000];
+        Arrays.fill(padding, 'x');
+        String longSql = new String(padding);
+        for (int i = 0; i < 50; i++)
+        {
+            Assert.assertEquals(i + " v " + longSql, processRecursively(i + " ${v} " + longSql, Collections.singletonMap("v", "v"), ""));
+        }
+        long chars = FreeMarkerExecutor.TEMPLATE_CACHE.asMap().keySet().stream().mapToLong(String::length).sum();
+        Assert.assertTrue("cached source characters: " + chars, chars <= 10_000_000L);
+        FreeMarkerExecutor.TEMPLATE_CACHE.invalidateAll();
+    }
+
     public static String collectionSizeTemplate()
     {
         return "<#function collectionSize collection>" +

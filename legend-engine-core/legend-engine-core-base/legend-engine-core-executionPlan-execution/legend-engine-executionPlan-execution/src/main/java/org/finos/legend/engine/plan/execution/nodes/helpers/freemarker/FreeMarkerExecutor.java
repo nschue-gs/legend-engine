@@ -14,6 +14,8 @@
 
 package org.finos.legend.engine.plan.execution.nodes.helpers.freemarker;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import freemarker.core.TemplateDateFormatFactory;
 import freemarker.template.Configuration;
 import freemarker.template.ObjectWrapper;
@@ -29,6 +31,7 @@ import org.finos.legend.engine.plan.execution.result.ResultNormalizer;
 import org.finos.legend.engine.plan.execution.result.StreamingResult;
 import org.finos.legend.engine.plan.execution.result.freemarker.PlanDateParameterDateFormatFactory;
 
+import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.HashMap;
@@ -42,6 +45,16 @@ public class FreeMarkerExecutor
     public static Pattern pattern = Pattern.compile("(\\$)[\\{](?:[^\\{\\}]+|[\\{][^\\{\\}]*[\\}])*[\\}]");
     private static ObjectWrapper objectWrapper = FreeMarkerExecutor.freemarkerConfig.getObjectWrapper();
     public static String overridePropertyForTemplateModel = "overrideTemplateModel";
+
+    // Bounded by source length and not by entry count, because SQL can be very long. A full cache holds about 40 MB.
+    private static final long MAX_CACHED_TEMPLATE_CHARS =
+            Long.getLong("org.finos.legend.engine.plan.execution.maxCachedFreeMarkerTemplateChars", 10_000_000L);
+    private static final int TEMPLATE_OVERHEAD_CHARS = 5_000;
+
+    static final Cache<String, Template> TEMPLATE_CACHE = CacheBuilder.newBuilder()
+            .maximumWeight(MAX_CACHED_TEMPLATE_CHARS)
+            .weigher((String source, Template template) -> source.length() + TEMPLATE_OVERHEAD_CHARS)
+            .build();
 
     static
     {
@@ -149,9 +162,7 @@ public class FreeMarkerExecutor
         StringWriter stringWriter = new StringWriter();
         try
         {
-            Template template = new Template("template", new StringReader(templateFunctions + input.replace("\\\"", "\"")), freemarkerConfig);
-            template.setCustomDateFormats(customDateFormats);
-            template.setDateFormat("@alloyDate");
+            Template template = templateFor(templateFunctions + input.replace("\\\"", "\""));
             template.process(variableMap, stringWriter);
             return stringWriter.toString();
         }
@@ -159,5 +170,19 @@ public class FreeMarkerExecutor
         {
             throw new RuntimeException("Issue processing freemarker function.  Template with error: " + stringWriter.toString(), e);
         }
+    }
+
+    // The template is shared between threads, so it must not be changed once it is in the cache.
+    private static Template templateFor(String source) throws IOException
+    {
+        Template template = TEMPLATE_CACHE.getIfPresent(source);
+        if (template == null)
+        {
+            template = new Template("template", new StringReader(source), freemarkerConfig);
+            template.setCustomDateFormats(customDateFormats);
+            template.setDateFormat("@alloyDate");
+            TEMPLATE_CACHE.put(source, template);
+        }
+        return template;
     }
 }
