@@ -14,6 +14,8 @@
 
 package org.finos.legend.engine.plan.execution.stores.relational.connection.manager.strategic;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.MutableList;
 import org.eclipse.collections.impl.utility.Iterate;
@@ -26,13 +28,28 @@ import java.util.ServiceLoader;
 
 public class DataSourceIdentifiersCaseSensitiveVisitor implements DatasourceSpecificationVisitor<Boolean>
 {
+    // Kept per context class loader, because a thread whose loader can't see the extensions must not hide them from the others.
+    private static final Cache<ClassLoader, MutableList<StrategicConnectionExtension>> EXTENSIONS = CacheBuilder.newBuilder().weakKeys().softValues().build();
+
     public Boolean visit(DatasourceSpecification datasourceSpecification)
     {
-        MutableList<StrategicConnectionExtension> extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
         return ListIterate
-                .collect(extensions, extension -> extension.getIdentifiersCaseSensitivity(datasourceSpecification))
+                .collect(extensions(), extension -> extension.getIdentifiersCaseSensitivity(datasourceSpecification))
                 .select(Objects::nonNull)
                 .getFirstOptional()
                 .orElse(null);
+    }
+
+    private static MutableList<StrategicConnectionExtension> extensions()
+    {
+        ClassLoader contextClassLoader = Thread.currentThread().getContextClassLoader();
+        ClassLoader classLoader = contextClassLoader == null ? ClassLoader.getSystemClassLoader() : contextClassLoader;
+        MutableList<StrategicConnectionExtension> extensions = EXTENSIONS.getIfPresent(classLoader);
+        if (extensions == null)
+        {
+            extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class, classLoader), Lists.mutable.empty());
+            EXTENSIONS.put(classLoader, extensions);
+        }
+        return extensions;
     }
 }

@@ -60,6 +60,7 @@ public class RelationalConnectionManager implements ConnectionManager
     private static final String TEST_DB = "testDB";
     private static final Logger LOGGER = LoggerFactory.getLogger(RelationalConnectionManager.class);
     private final int testDbPort;
+    private final MutableList<StrategicConnectionExtension> extensions;
     private MutableList<AuthenticationStrategyVisitor<AuthenticationStrategyKey>> authenticationStrategyKeyVisitors;
     private MutableList<AuthenticationStrategyVisitor<org.finos.legend.engine.plan.execution.stores.relational.connection.authentication.AuthenticationStrategy>> authenticationStrategyTrans;
     private MutableList<Function<RelationalDatabaseConnection, DatasourceSpecificationVisitor<DataSourceSpecificationKey>>> dataSourceKeys;
@@ -75,7 +76,7 @@ public class RelationalConnectionManager implements ConnectionManager
     public RelationalConnectionManager(int testDbPort, List<OAuthProfile> oauthProfiles, Optional<DatabaseAuthenticationFlowProvider> flowProviderHolder)
     {
         this.flowProviderHolder = flowProviderHolder;
-        MutableList<StrategicConnectionExtension> extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
+        this.extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
 
         this.testDbPort = testDbPort;
         this.authenticationStrategyKeyVisitors =
@@ -234,9 +235,8 @@ public class RelationalConnectionManager implements ConnectionManager
     private boolean resolveLocalMode(RelationalDatabaseConnection relationalDatabaseConnection)
     {
         DatasourceSpecification datasourceSpecification = relationalDatabaseConnection.datasourceSpecification;
-        MutableList<StrategicConnectionExtension> extensions = Iterate.addAllTo(ServiceLoader.load(StrategicConnectionExtension.class), Lists.mutable.empty());
         return ListIterate
-                .detect(extensions, extension -> extension.isLocalMode(datasourceSpecification)) != null;
+                .detect(this.extensions, extension -> extension.isLocalMode(datasourceSpecification)) != null;
     }
 
     public DataSourceSpecification getLocalModeDataSourceSpecification(RelationalDatabaseConnection relationalDatabaseConnection)
